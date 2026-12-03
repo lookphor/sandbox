@@ -53,3 +53,12 @@ jobs:
             --namespace default \
             --set-string "image.tag=$VERSION" \
             --atomic --timeout 5m
+
+      - name: Verify public catalog
+        shell: bash
+        run: |
+          curl --fail --silent --show-error \
+            --retry 5 --retry-all-errors --retry-delay 3 \
+            --max-time 10 \
+            http://stepanov.denisereda.ru/products \
+            | jq -e '.results | type == "array"'

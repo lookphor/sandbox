@@ -11,6 +11,15 @@ spec:
     - host: {{ .Values.ingress.host }}
       http:
         paths:
+          {{- range list "/products" "/categories" "/orders" "/auth/whoami" "/health" }}
+          - path: {{ . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: sandbox-backend
+                port:
+                  number: {{ $.Values.ports.backend }}
+          {{- end }}
           - path: /
             pathType: Prefix
             backend:
