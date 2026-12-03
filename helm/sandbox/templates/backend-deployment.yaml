@@ -41,5 +41,9 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.ports.backend }}
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
           resources:
             {{- toYaml .Values.resources | nindent 12 }}

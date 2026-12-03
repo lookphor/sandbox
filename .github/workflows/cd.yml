@@ -40,6 +40,7 @@ jobs:
         env:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           VERSION: ${{ inputs.VERSION }}
+          HELM_RESTORE: ${{ vars.SANDBOX_HELM_RESTORE }}
         run: |
           test -n "$KUBE_CONFIG"
           [[ "$VERSION" =~ ^([0-9]{8}-[0-9]{6}|sha-[0-9a-f]{40})$ ]]
@@ -48,9 +49,25 @@ jobs:
           umask 077
           printf '%s\n' "$KUBE_CONFIG" > "$HOME/.kube/config"
 
+          values_args=()
+          if [[ "$HELM_RESTORE" == "$GITHUB_SHA:"* ]]; then
+            revision="${HELM_RESTORE#*:}"
+            [[ "$revision" =~ ^[1-9][0-9]*$ ]]
+            values_file=$(mktemp)
+            trap 'rm -f -- "$values_file"' EXIT
+            helm get values sandbox \
+              --kubeconfig "$HOME/.kube/config" \
+              --namespace default --revision "$revision" --output json > "$values_file"
+            jq -e '.postgres.password | type == "string" and length > 0' "$values_file" >/dev/null
+            values_args=(-f "$values_file")
+            printf 'Restoring saved values from Helm revision %s\n' "$revision"
+          fi
+
           helm upgrade --install sandbox ./helm/sandbox \
             --kubeconfig "$HOME/.kube/config" \
             --namespace default \
+            --reset-then-reuse-values \
+            "${values_args[@]}" \
             --set-string "image.tag=$VERSION" \
             --atomic --timeout 5m
 
