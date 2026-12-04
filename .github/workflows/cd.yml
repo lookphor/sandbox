@@ -4,9 +4,21 @@ on:
   workflow_dispatch:
     inputs:
       VERSION:
-        description: "Тег образов в GHCR (формат YYYYMMDD-HHMMSS)"
+        description: "Тег образов в GHCR (YYYYMMDD-HHMMSS или sha-<полный SHA>)"
         required: true
         type: string
+  workflow_call:
+    inputs:
+      VERSION:
+        required: true
+        type: string
+    secrets:
+      KUBE_CONFIG:
+        required: false
+
+concurrency:
+  group: sandbox-default-deploy
+  queue: max
 
 permissions:
   contents: read
@@ -28,16 +40,42 @@ jobs:
         env:
           KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
           VERSION: ${{ inputs.VERSION }}
+          HELM_RESTORE: ${{ vars.SANDBOX_HELM_RESTORE }}
         run: |
           test -n "$KUBE_CONFIG"
-          [[ "$VERSION" =~ ^[0-9]{8}-[0-9]{6}$ ]]
+          [[ "$VERSION" =~ ^([0-9]{8}-[0-9]{6}|sha-[0-9a-f]{40})$ ]]
 
           install -d -m 700 "$HOME/.kube"
           umask 077
           printf '%s\n' "$KUBE_CONFIG" > "$HOME/.kube/config"
 
+          values_args=()
+          if [[ "$HELM_RESTORE" == "$GITHUB_SHA:"* ]]; then
+            revision="${HELM_RESTORE#*:}"
+            [[ "$revision" =~ ^[1-9][0-9]*$ ]]
+            values_file=$(mktemp)
+            trap 'rm -f -- "$values_file"' EXIT
+            helm get values sandbox \
+              --kubeconfig "$HOME/.kube/config" \
+              --namespace default --revision "$revision" --output json > "$values_file"
+            jq -e '.postgres.password | type == "string" and length > 0' "$values_file" >/dev/null
+            values_args=(-f "$values_file")
+            printf 'Restoring saved values from Helm revision %s\n' "$revision"
+          fi
+
           helm upgrade --install sandbox ./helm/sandbox \
             --kubeconfig "$HOME/.kube/config" \
             --namespace default \
+            --reset-then-reuse-values \
+            "${values_args[@]}" \
             --set-string "image.tag=$VERSION" \
-            --wait --timeout 5m
+            --atomic --timeout 5m
+
+      - name: Verify public catalog
+        shell: bash
+        run: |
+          curl --fail --silent --show-error \
+            --retry 5 --retry-all-errors --retry-delay 3 \
+            --max-time 10 \
+            http://stepanov.denisereda.ru/products \
+            | jq -e '.results | type == "array"'
